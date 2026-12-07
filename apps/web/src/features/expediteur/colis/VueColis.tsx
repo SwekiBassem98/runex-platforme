@@ -48,6 +48,7 @@ import { listerColis, lireBonsLivraison, type FiltresColis } from '@/features/ex
 import { imprimerBonsLivraison } from '@/features/colis/bonLivraison';
 import { GOUVERNORATS, VARIANTE_TYPE, useVocabulaire } from '@/features/expediteur/lib/libelles';
 import { useI18n, type Cle } from '@/i18n';
+import { NoteLivreurLigne } from './MessageLivreur';
 import {
   genererHtmlColisListe,
   ouvrirImpression,
@@ -851,6 +852,8 @@ export function VueColis() {
                         >
                           {badge.label}
                         </span>
+                        {/* La note du livreur, sous le statut (07/12). */}
+                        <NoteLivreurLigne note={c.driverNote} />
                       </Td>
                       <Td align="right" priorite="secondaire">
                         <div className="flex items-center justify-end gap-2">

@@ -62,7 +62,7 @@ type Ligne = Prisma.PackageGetPayload<{
     customer: { select: { fullName: true } };
     customerAddress: { select: { governorate: true; delegation: true } };
     payment: { select: { status: true } };
-    sousTraitance: { select: { codRecuLe: true } };
+    sousTraitance: { select: { codRecuLe: true; etat: true } };
     paymentVoucher: { select: { voucherNumber: true; status: true; paidAt: true } };
   };
 }>;
@@ -77,7 +77,8 @@ function etapeDe(p: Ligne): EtapeArgent {
     if (s === 'RETOURNE_EXPEDITEUR') return 'PROCHAIN';
     // Même règle que « À régler » : caisse validée, et pour JAX montant reversé.
     if (p.payment?.status === 'EN_ATTENTE') return 'VERIFICATION';
-    if (p.sousTraitance && !p.sousTraitance.codRecuLe) return 'VERIFICATION';
+    // Seulement si JAX a livré lui-même (repris par Runex : la caisse suffit).
+    if (p.sousTraitance?.etat === 'LIVRE' && !p.sousTraitance.codRecuLe) return 'VERIFICATION';
     return 'PROCHAIN';
   }
   return 'EN_LIVRAISON';
@@ -101,7 +102,7 @@ export async function monArgent(shipperId: string, filtres: { etape?: string; se
         customer: { select: { fullName: true } },
         customerAddress: { select: { governorate: true, delegation: true } },
         payment: { select: { status: true } },
-        sousTraitance: { select: { codRecuLe: true } },
+        sousTraitance: { select: { codRecuLe: true, etat: true } },
         paymentVoucher: { select: { voucherNumber: true, status: true, paidAt: true } },
       },
       orderBy: { updatedAt: 'desc' },

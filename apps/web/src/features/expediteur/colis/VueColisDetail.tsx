@@ -70,6 +70,7 @@ import { imprimerBonsLivraison } from '@/features/colis/bonLivraison';
 import { GOUVERNORATS, useVocabulaire, VARIANTE_TYPE } from '@/features/expediteur/lib/libelles';
 import { useI18n, type Cle } from '@/i18n';
 import { genererHtmlColisUnique, ouvrirImpression } from './impression';
+import { CarteMessageLivreur, noteVisible, tonTentative, useResultatTentative } from './MessageLivreur';
 
 /** Entrée du journal d'audit, telle que l'API la renvoie pour un colis. */
 interface EntreeAudit {
@@ -91,6 +92,7 @@ export function VueColisDetail({ identifiant }: { identifiant: string }) {
   const { addToast } = useToast();
   const { t, formatDate, formatDateTime, formatTND, traduireValeur, traduireServeur, libelleAudit } = useI18n();
   const voc = useVocabulaire();
+  const resultatTentative = useResultatTentative();
 
   const [colis, setColis] = React.useState<PackageDto | null>(null);
   const [audit, setAudit] = React.useState<EntreeAudit[]>([]);
@@ -369,6 +371,9 @@ export function VueColisDetail({ identifiant }: { identifiant: string }) {
         </div>
       )}
 
+      {/* Ce que le livreur a noté : en tête, lisible (07/12). */}
+      <CarteMessageLivreur colis={colis} />
+
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
         {/* --- Colonne principale --------------------------------------- */}
         <div className="lg:col-span-2 space-y-4">
@@ -470,26 +475,34 @@ export function VueColisDetail({ identifiant }: { identifiant: string }) {
                 {tentatives.map((tentative, index) => (
                   <li key={tentative.id ?? index} className="flex items-start gap-3">
                     <span className="mt-0.5 shrink-0">
-                      {tentative.reasonCode ? (
-                        <XCircle className="w-4 h-4 text-red-400" aria-hidden="true" />
-                      ) : (
+                      {tonTentative(tentative.status) === 'ok' ? (
                         <CheckCircle2 className="w-4 h-4 text-emerald-500" aria-hidden="true" />
+                      ) : tonTentative(tentative.status) === 'report' ? (
+                        <Clock className="w-4 h-4 text-amber-500" aria-hidden="true" />
+                      ) : (
+                        <XCircle className="w-4 h-4 text-red-400" aria-hidden="true" />
                       )}
                     </span>
                     <div className="min-w-0">
                       <p className="text-xs font-semibold text-slate-900">
-                        {tentative.reasonCode
-                          ? traduireValeur('motif', tentative.reasonCode)
-                          : tentative.status === 'LIVRE'
-                            ? t('tentative.livre')
-                            : t('tentative.passageEffectue')}
+                        {tentative.reasonCode ? traduireValeur('motif', tentative.reasonCode) : resultatTentative(tentative.status)}
                       </p>
                       <p className="text-[11px] text-slate-500 flex items-center gap-1">
                         <span dir="ltr">{formatDateTime(tentative.timestamp ?? null)}</span>
                         {tentative.driverName ? ` · ${tentative.driverName}` : ''}
                       </p>
-                      {tentative.notes && (
-                        <p className="text-[11px] text-slate-600 italic mt-0.5">{traduireServeur(tentative.notes)}</p>
+                      {noteVisible(tentative.notes) && (
+                        <p className="text-xs text-slate-800 mt-1 bg-slate-50 border border-slate-200 rounded px-2 py-1" data-testid="tentative-note">
+                          <span className="font-semibold">{t('livreur.note.ligne')}</span> {noteVisible(tentative.notes)}
+                        </p>
+                      )}
+                      {noteVisible(tentative.customerNote) && (
+                        <p className="text-xs text-slate-700 mt-1">
+                          <span className="font-semibold">{t('livreur.note.pourClient')}</span> {noteVisible(tentative.customerNote)}
+                        </p>
+                      )}
+                      {tentative.rescheduledFor && (
+                        <p className="text-[11px] text-amber-800 mt-0.5">{t('livreur.note.nouveauPassage', { date: formatDateTime(tentative.rescheduledFor) })}</p>
                       )}
                     </div>
                   </li>
