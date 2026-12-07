@@ -60,6 +60,7 @@ import {
 } from '@/features/expediteur/lib/client';
 import { useVocabulaire } from '@/features/expediteur/lib/libelles';
 import { useI18n, type Cle } from '@/i18n';
+import { NoteLivreurLigne } from '@/features/expediteur/colis/MessageLivreur';
 
 type CleEtape = keyof TableauDeBordExpediteur['pipeline'];
 
@@ -553,6 +554,7 @@ export function VueTableauDeBord() {
                           {colis.zoneName || colis.delegation ? ', ' : ''}
                           {voc.gouvernorat(colis.governorate)}
                         </p>
+                        <NoteLivreurLigne note={colis.driverNote} />
                       </div>
                       <div className="text-end shrink-0 space-y-1">
                         <span className={`inline-block px-2 py-0.5 rounded-full text-[11px] font-semibold border ${badge.bg} ${badge.text} ${badge.border}`}>

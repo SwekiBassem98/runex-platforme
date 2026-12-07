@@ -33,6 +33,7 @@ import {
 import { listerColis, type FiltresColis } from '@/features/expediteur/lib/client';
 import { useVocabulaire } from '@/features/expediteur/lib/libelles';
 import { useI18n } from '@/i18n';
+import { NoteLivreurLigne } from './MessageLivreur';
 
 export interface VueColisCategorieProps {
   /** Valeur envoyée à `GET /colis?type=`. */
@@ -287,6 +288,7 @@ export function VueColisCategorie({
                       {badge.label}
                     </span>
                   </div>
+                  <NoteLivreurLigne note={c.driverNote} />
 
                   <div className="flex flex-wrap gap-x-6 gap-y-1 text-[11px] text-slate-500 border-t border-slate-100 pt-2">
                     <span>

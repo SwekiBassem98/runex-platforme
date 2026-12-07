@@ -30,6 +30,7 @@ import { Card, EmptyState, Spinner, useDifferee } from '@logixpress/ui';
 import { listerColis } from '@/features/expediteur/lib/client';
 import { useVocabulaire } from '@/features/expediteur/lib/libelles';
 import { useI18n } from '@/i18n';
+import { NoteLivreurLigne } from '@/features/expediteur/colis/MessageLivreur';
 
 export function VueSuivi() {
   const { t, formatDateTime, formatTND, traduireServeur } = useI18n();
@@ -193,6 +194,7 @@ export function VueSuivi() {
                     {badge.label}
                   </span>
                 </div>
+                <NoteLivreurLigne note={colis.driverNote} />
 
                 {/*
                   * La chronologie est déjà dans la réponse de la liste : aller

@@ -331,6 +331,17 @@ async function agenceDeSortieChoisie(
   return depot.id;
 }
 
+/**
+ * Ce que l'expéditeur lit sur une tentative : le motif choisi ET la note libre
+ * du livreur (07/12). Avant, la note remplaçait le motif.
+ */
+function motifEtNote(motif?: string | null, note?: string | null): string | undefined {
+  const m = motif?.trim();
+  const n = note?.trim();
+  if (m && n && n.toLowerCase() !== m.toLowerCase() && !n.toLowerCase().startsWith(m.toLowerCase())) return `${m} — ${n}`;
+  return n || m || undefined;
+}
+
 export class ColisService {
   private get prisma() {
     return getPrisma();
@@ -1963,7 +1974,7 @@ export class ColisService {
         auditAction: 'DELIVERY_PARTIAL',
         data: {
           collectedAmount: collectedDecimal,
-          driverNotes: payload.driverNote ?? payload.reason,
+          driverNotes: motifEtNote(payload.reason, payload.driverNote) ?? null,
           deliveredAt: now,
           lastDeliveryAttemptAt: now,
         },
@@ -2184,7 +2195,7 @@ export class ColisService {
           driverNote: payload.driverNote,
         },
         user,
-        { result: 'REPORTEE', comment: payload.driverNote?.trim() || payload.reason, customerNote },
+        { result: 'REPORTEE', comment: motifEtNote(payload.reason, payload.driverNote), customerNote },
         true
       );
     }
@@ -2204,14 +2215,14 @@ export class ColisService {
         auditAction: 'DELIVERY_POSTPONED',
         data: {
           scheduledDeliveryDate: rescheduled ?? record.scheduledDeliveryDate,
-          driverNotes: payload.driverNote ?? payload.reason,
+          driverNotes: motifEtNote(payload.reason, payload.driverNote) ?? null,
           lastDeliveryAttemptAt: new Date(),
         },
         client: tx,
       });
 
       await this.recordAttempt(tx, record, driverId, 'REPORTEE', {
-        comment: payload.driverNote?.trim() || payload.reason,
+        comment: motifEtNote(payload.reason, payload.driverNote),
         rescheduledFor: rescheduled,
         customerNote,
       });
@@ -2347,7 +2358,7 @@ export class ColisService {
   ): Promise<PackageDto> {
     const record = await this.findRecord(identifier);
     assertDriverOwnsPackage(record, user);
-    return this.executeReturn(record, payload, user, { result: 'REFUSEE', comment: payload.reason });
+    return this.executeReturn(record, payload, user, { result: 'REFUSEE', comment: motifEtNote(payload.reason, payload.driverNote) });
   }
 
   /**
@@ -2407,7 +2418,7 @@ export class ColisService {
         data: {
           currentDepositId: returnDepositId,
           currentRunsheetId: null,
-          driverNotes: payload.driverNote ?? payload.reason,
+          driverNotes: motifEtNote(payload.reason, payload.driverNote) ?? null,
           lastDeliveryAttemptAt: new Date(),
         },
         client: tx,
