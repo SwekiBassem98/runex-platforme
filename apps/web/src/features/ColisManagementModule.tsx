@@ -7,7 +7,7 @@
  */
 
 import React, { useState, useEffect, useRef } from 'react';
-import { packageStatusLabel } from '@logixpress/types';
+import { MOTIFS_REPORT, MOTIFS_RETOUR, packageStatusLabel } from '@logixpress/types';
 import { CarteSousTraitanceColis } from '@/features/sous-traitance/CarteSousTraitanceColis';
 import { PastilleJax } from '@/features/sous-traitance/EtatJax';
 import { useDifferee } from '@logixpress/ui';
@@ -1578,7 +1578,7 @@ export function ColisManagementModule({ currentUser, token, initialColisId = nul
                 <button
                   onClick={() => {
                     setActionPayload({
-                      reason: 'Client absent au domicile',
+                      reason: MOTIFS_REPORT[0],
                       rescheduledDate: new Date(Date.now() + 86400000).toISOString().split('T')[0],
                       driverNote: '',
                       customerNote: '',
@@ -1597,7 +1597,7 @@ export function ColisManagementModule({ currentUser, token, initialColisId = nul
                 <button
                   onClick={() => {
                     setActionPayload({
-                      reason: 'Refus de commande par le destinataire',
+                      reason: MOTIFS_RETOUR[0],
                       // Un retour porte d'ordinaire sur tout le colis : la
                       // quantité et le montant sont donc pré-remplis par ce
                       // que le livreur ramène réellement, et restent
@@ -2527,11 +2527,9 @@ export function ColisManagementModule({ currentUser, token, initialColisId = nul
                 value={actionPayload.reason}
                 onChange={(e) => setActionPayload({ ...actionPayload, reason: e.target.value })}
               >
-                <option value="Client absent au domicile">Client absent au domicile</option>
-                <option value="Téléphone injoignable ou éteint">Téléphone injoignable ou éteint</option>
-                <option value="Demande de report par le client">Demande de report par le client</option>
-                <option value="Adresse incomplète ou imprécise">Adresse incomplète ou imprécise</option>
-                <option value="Client manque de liquidités">Client manque de liquidités</option>
+                {MOTIFS_REPORT.map((m) => (
+                  <option key={m} value={m}>{m}</option>
+                ))}
               </Select>
             </FormField>
 
@@ -2610,10 +2608,9 @@ export function ColisManagementModule({ currentUser, token, initialColisId = nul
                 value={actionPayload.reason || ''}
                 onChange={(e) => setActionPayload({ ...actionPayload, reason: e.target.value })}
               >
-                <option value="Refus de commande par le destinataire">Refus de commande par le destinataire</option>
-                <option value="Colis non conforme aux attentes client">Colis non conforme aux attentes client</option>
-                <option value="Destinataire introuvable après 3 passages">Destinataire introuvable après 3 passages</option>
-                <option value="Annulation par l'expéditeur">Annulation par l'expéditeur</option>
+                {MOTIFS_RETOUR.map((m) => (
+                  <option key={m} value={m}>{m}</option>
+                ))}
               </Select>
             </FormField>
 

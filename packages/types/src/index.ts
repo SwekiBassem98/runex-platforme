@@ -1166,6 +1166,30 @@ export interface ScanResultDto {
  * les mêmes valeurs ; ces constantes servent aux documents produits côté web
  * et de repli quand la fiche société n'est pas renseignée.
  */
+/**
+ * Motifs proposés au livreur (application mobile) et à l'exploitation
+ * (08/12, liste fournie par RUNEX). Le livreur peut ajouter une note libre ;
+ * l'expéditeur lit le motif et la note.
+ */
+export const MOTIFS_REPORT = [
+  'Pas de réponse',
+  'Colis daté',
+  'Confirmation rendez-vous',
+  'Téléphone fermé',
+  'Le client refuse l’appel',
+  'Numéro incorrect',
+  'Adresse incorrecte',
+] as const;
+
+export const MOTIFS_RETOUR = [
+  'Client a annulé le colis',
+  'Téléphone fermé',
+  'Client a bloqué le numéro du livreur',
+  'Montant non conforme',
+  'Contenu du colis non conforme',
+  '3ème tentative',
+] as const;
+
 export const RUNEX_SOCIETE = {
   nom: 'RUNEX',
   /** Matricule fiscal. */

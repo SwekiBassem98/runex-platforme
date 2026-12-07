@@ -229,6 +229,16 @@ export interface ResultatEnvoi {
   message: string;
 }
 
+/** Remarques JAX (séparées par « · ») absentes de la relecture précédente. */
+export function remarquesNouvelles(avant: string | null, apres: string | null): string | null {
+  if (!apres?.trim()) return null;
+  const connues = new Set((avant ?? '').split(' · ').map((x) => x.trim().toLowerCase()).filter(Boolean));
+  const nouvelles = apres.split(' · ').map((x) => x.trim()).filter((x) => x && !connues.has(x.toLowerCase()));
+  // Jamais le nom du partenaire dans ce que lit l'expéditeur.
+  const propre = nouvelles.map((x) => x.replace(/\bJAX\b\s*:?\s*/gi, '').trim()).filter(Boolean);
+  return propre.length ? propre.join(' · ') : null;
+}
+
 export class SousTraitanceService {
   private get prisma() {
     return getPrisma();
@@ -1307,6 +1317,32 @@ export class SousTraitanceService {
     return this.appliquer(r, statut, problemes);
   }
 
+  /**
+   * Nouvelle remarque du livreur JAX (route « colisProbleme ») : elle devient
+   * la note du livreur du colis — celle que lisent l'exploitation (fiche du
+   * colis) et l'expéditeur (« Message du livreur », listes) — et une entrée
+   * « Note du livreur » de la chronologie, sans mention du partenaire.
+   * Seules les remarques pas encore connues sont reprises.
+   */
+  private async noterRemarqueLivreur(packageId: string, statut: unknown, avant: string | null, apres: string | null, le: Date): Promise<void> {
+    const nouvelles = remarquesNouvelles(avant, apres);
+    if (!nouvelles) return;
+    await this.prisma.$transaction([
+      this.prisma.package.update({ where: { id: packageId }, data: { driverNotes: nouvelles.slice(0, 500) } }),
+      this.prisma.packageTimeline.create({
+        data: {
+          packageId,
+          status: statut as never,
+          title: 'Note du livreur',
+          description: nouvelles.slice(0, 500),
+          operatorName: 'Livreur',
+          // Juste après l'éventuel changement de statut de la même relecture.
+          createdAt: new Date(le.getTime() + 1),
+        },
+      }),
+    ]);
+  }
+
   /** Reporte un statut JAX dans le flux Runex. */
   private async appliquer(
     r: Prisma.SousTraitanceGetPayload<{ include: { deposit: { select: { name: true } }; package: { select: { trackingNumber: true; status: true; totalPrice: true; shipperId: true; currentRunsheetId: true } } } }>,
@@ -1315,6 +1351,8 @@ export class SousTraitanceService {
   ): Promise<boolean> {
     const maintenant = new Date();
     const base = { derniereSyncLe: maintenant, derniereErreur: null, problemes };
+    // Remarque du livreur JAX : visible par l'exploitation et l'expéditeur (08/12).
+    await this.noterRemarqueLivreur(r.packageId, r.package.status, r.problemes, problemes, maintenant);
     if (!statut) {
       await this.prisma.sousTraitance.update({ where: { id: r.id }, data: base });
       return false;
