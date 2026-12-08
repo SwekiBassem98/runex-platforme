@@ -16,6 +16,10 @@ import React from 'react';
 import { CalendarClock, MessageSquareText } from 'lucide-react';
 import type { PackageDto } from '@logixpress/types';
 import { useI18n, type Cle } from '@/i18n';
+import { useVocabulaire } from '@/features/expediteur/lib/libelles';
+
+/** Titre des remarques de livreur reçues hors tournée Runex (voir l'API). */
+export const TITRE_NOTE = 'Note du livreur';
 
 const PARTENAIRE = /\bJAX\b|partenaire de livraison/i;
 
@@ -70,11 +74,21 @@ export function NoteLivreurLigne({ note }: { note?: string | null }) {
 export function CarteMessageLivreur({ colis }: { colis: PackageDto }) {
   const { t, formatDateTime, formatDate } = useI18n();
   const resultat = useResultatTentative();
-  const derniere: Tentative | undefined = (colis.deliveryAttempts ?? [])[0];
-  const note = noteVisible(derniere?.notes) ?? noteVisible(colis.driverNote);
+  const voc = useVocabulaire();
+  const tentative: Tentative | undefined = (colis.deliveryAttempts ?? [])[0];
+  // Remarque reçue sans passage d'un livreur Runex (colis livré par un
+  // partenaire) : entrée « Note du livreur » de la chronologie. La plus
+  // récente des deux l'emporte.
+  const remarque = (colis.trackingTimeline ?? [])
+    .filter((e) => e.label === TITRE_NOTE && noteVisible(e.notes))
+    .sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp))[0];
+  const remarqueRecente = !!remarque && (!tentative?.timestamp || Date.parse(remarque.timestamp) > Date.parse(tentative.timestamp));
+  const derniere = remarqueRecente ? undefined : tentative;
+  const note = remarqueRecente ? noteVisible(remarque!.notes) : (noteVisible(derniere?.notes) ?? noteVisible(colis.driverNote));
   const pourClient = noteVisible(derniere?.customerNote);
   if (!note && !pourClient) return null;
   const ton = tonTentative(derniere?.status ?? colis.status);
+  const statutLibelle = voc.statutColis(colis.status).label;
   const couleurs =
     ton === 'ok'
       ? 'bg-emerald-50 border-emerald-200 text-emerald-950'
@@ -91,6 +105,11 @@ export function CarteMessageLivreur({ colis }: { colis: PackageDto }) {
             <h2 id="message-livreur" className="text-sm font-bold">
               {t('livreur.note.titre')}
             </h2>
+            {remarqueRecente && (
+              <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-white/70 border border-current/20" data-testid="message-livreur-resultat">
+                {statutLibelle}
+              </span>
+            )}
             {derniere && (
               <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-white/70 border border-current/20" data-testid="message-livreur-resultat">
                 {resultat(derniere.status)}
@@ -111,6 +130,11 @@ export function CarteMessageLivreur({ colis }: { colis: PackageDto }) {
             <p className="text-xs flex items-center gap-1">
               <CalendarClock className="w-3.5 h-3.5" aria-hidden="true" />
               {t('livreur.note.nouveauPassage', { date: formatDate(derniere.rescheduledFor) })}
+            </p>
+          )}
+          {remarqueRecente && (
+            <p className="text-[11px] opacity-75">
+              <span dir="ltr">{formatDateTime(remarque!.timestamp)}</span>
             </p>
           )}
           {derniere && (
