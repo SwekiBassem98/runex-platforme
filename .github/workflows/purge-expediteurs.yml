@@ -1,0 +1,120 @@
+# Suppression définitive des expéditeurs R10 et R7 et de leur historique.
+#
+# Déclenchement uniquement à la main depuis l’onglet Actions : taper
+# SUPPRIMER R10 R7. Le job « Aperçu » affiche les compteurs puis annule
+# la transaction. Vérifier les compteurs avant d’approuver le job « Purge ».
+#
+# Configurer les « Required reviewers » de production-purge avant d’ajouter
+# PRODUCTION_PURGE_READY à cet environnement (jamais au niveau du dépôt).
+# Le secret seul ne remplace pas la règle d’approbation.
+#
+# La sauvegarde complète est conservée 30 jours et ne doit pas être publiée
+# en clair sur un dépôt public. La purge refuse donc de s’y exécuter.
+# Secret de connexion : PRODUCTION_DIRECT_DATABASE_URL, comme les migrations.
+name: Purge définitive expéditeurs R10 et R7
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirmation:
+        description: 'Tapez exactement SUPPRIMER R10 R7'
+        required: true
+        type: string
+
+concurrency:
+  group: migrate-production
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  apercu:
+    name: Aperçu (sans suppression)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Vérifier la confirmation et le secret
+        env:
+          CONFIRMATION: ${{ inputs.confirmation }}
+          DATABASE_URL: ${{ secrets.PRODUCTION_DIRECT_DATABASE_URL }}
+        run: |
+          if [ "$CONFIRMATION" != 'SUPPRIMER R10 R7' ]; then
+            echo "::error::Tapez exactement SUPPRIMER R10 R7. Rien n’a été fait."
+            exit 1
+          fi
+          if [ -z "$DATABASE_URL" ]; then
+            echo '::error::Secret PRODUCTION_DIRECT_DATABASE_URL absent.'
+            exit 1
+          fi
+          case "$DATABASE_URL" in *-pooler*) echo '::error::Utilisez une URL directe (sans -pooler).'; exit 1;; esac
+
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Afficher les compteurs et annuler la transaction
+        env:
+          DATABASE_URL: ${{ secrets.PRODUCTION_DIRECT_DATABASE_URL }}
+        run: |
+          docker run --rm --network host -v "$PWD/scripts:/scripts:ro" postgres:17 \
+            psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f /scripts/purge-expediteurs-r10-r7.sql
+
+  purge:
+    name: Purge (après approbation)
+    needs: apercu
+    environment: production-purge
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Revérifier la confirmation, les secrets et la confidentialité
+        env:
+          CONFIRMATION: ${{ inputs.confirmation }}
+          DATABASE_URL: ${{ secrets.PRODUCTION_DIRECT_DATABASE_URL }}
+          PRODUCTION_PURGE_READY: ${{ secrets.PRODUCTION_PURGE_READY }}
+          REPOSITORY_PRIVATE: ${{ github.event.repository.private }}
+        run: |
+          if [ "$CONFIRMATION" != 'SUPPRIMER R10 R7' ]; then
+            echo "::error::Tapez exactement SUPPRIMER R10 R7. Rien n’a été fait."
+            exit 1
+          fi
+          if [ -z "$DATABASE_URL" ]; then
+            echo '::error::Secret PRODUCTION_DIRECT_DATABASE_URL absent.'
+            exit 1
+          fi
+          case "$DATABASE_URL" in *-pooler*) echo '::error::Utilisez une URL directe (sans -pooler).'; exit 1;; esac
+          if [ -z "$PRODUCTION_PURGE_READY" ]; then
+            echo '::error::Configurez les approbateurs et le secret de garde de production-purge avant toute purge.'
+            exit 1
+          fi
+          if [ "$REPOSITORY_PRIVATE" != 'true' ]; then
+            echo '::error::La sauvegarde complète ne peut être téléversée que depuis un dépôt privé.'
+            exit 1
+          fi
+
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Sauvegarde complète avant suppression
+        env:
+          DATABASE_URL: ${{ secrets.PRODUCTION_DIRECT_DATABASE_URL }}
+        run: |
+          mkdir -p sauvegarde
+          docker run --rm --network host -v "$PWD/sauvegarde:/out" postgres:17 \
+            pg_dump --format=custom --no-owner --file=/out/runex-avant-purge.dump "$DATABASE_URL"
+
+      - name: Conserver la sauvegarde (30 jours)
+        uses: actions/upload-artifact@v4
+        with:
+          name: sauvegarde-avant-purge-${{ github.run_id }}-${{ github.run_attempt }}
+          path: sauvegarde/runex-avant-purge.dump
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: Supprimer définitivement les données des deux expéditeurs
+        env:
+          DATABASE_URL: ${{ secrets.PRODUCTION_DIRECT_DATABASE_URL }}
+        run: |
+          docker run --rm --network host -v "$PWD/scripts:/scripts:ro" postgres:17 \
+            psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -v confirmer=1 -f /scripts/purge-expediteurs-r10-r7.sql
