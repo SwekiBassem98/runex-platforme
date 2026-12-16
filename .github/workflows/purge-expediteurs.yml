@@ -156,14 +156,9 @@ jobs:
           DATABASE_URL: ${{ secrets.PRODUCTION_DIRECT_DATABASE_URL }}
           COMPTEURS_APPROUVES: ${{ needs.apercu.outputs.compteurs }}
         run: |
-          compteurs=$(bash scripts/compter-purge-expediteurs.sh)
-          if [[ "$compteurs" != "$COMPTEURS_APPROUVES" ]]; then
-            echo '::error::Le périmètre a changé pendant la sauvegarde. Rien n’a été supprimé.'
-            exit 1
-          fi
-          if ! docker run --rm --network host --env DATABASE_URL -v "$PWD/scripts:/scripts:ro" postgres:17 \
-            sh -ec 'exec psql -X "$DATABASE_URL" -v ON_ERROR_STOP=1 -v confirmer=1 -f /scripts/purge-expediteurs-r10-r7.sql' >/dev/null 2>&1; then
-            echo '::error::La suppression SQL n’a pas abouti. Vérifiez l’état des cibles avant toute nouvelle tentative.'
+          if ! docker run --rm --network host --env DATABASE_URL --env COMPTEURS_APPROUVES -v "$PWD/scripts:/scripts:ro" postgres:17 \
+            sh -ec 'exec psql -X "$DATABASE_URL" -v ON_ERROR_STOP=1 -v confirmer=1 -v compteurs_approuves="$COMPTEURS_APPROUVES" -f /scripts/appliquer-purge-expediteurs-r10-r7.sql' >/dev/null 2>&1; then
+            echo '::error::La purge n’a pas abouti : le périmètre a pu changer ou la transaction a échoué. Vérifiez l’état des cibles avant toute nouvelle tentative.'
             exit 1
           fi
           echo 'Transaction de suppression terminée.'
