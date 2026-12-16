@@ -1,16 +1,7 @@
-# Suppression définitive des expéditeurs R10 et R7 et de leur historique.
-#
-# Déclenchement uniquement à la main depuis l’onglet Actions : taper
-# SUPPRIMER R10 R7. Le job « Aperçu » affiche les compteurs puis annule
-# la transaction. Vérifier les compteurs avant d’approuver le job « Purge ».
-#
-# Configurer les « Required reviewers » de production-purge avant d’ajouter
-# PRODUCTION_PURGE_READY à cet environnement (jamais au niveau du dépôt).
-# Le secret seul ne remplace pas la règle d’approbation.
-#
-# La sauvegarde complète est conservée 30 jours et ne doit pas être publiée
-# en clair sur un dépôt public. La purge refuse donc de s’y exécuter.
-# Secret de connexion : PRODUCTION_DIRECT_DATABASE_URL, comme les migrations.
+# Purge de production des expéditeurs R10 et R7. Jamais au push.
+# Une exécution manuelle sur main requiert un aperçu, l’approbation du
+# propriétaire dans production-purge et un téléversement chiffré réussi.
+# Configuration et restauration : docs/DEPLOIEMENT-PRODUCTION.md.
 name: Purge définitive expéditeurs R10 et R7
 
 on:
@@ -21,100 +12,153 @@ on:
         required: true
         type: string
 
-concurrency:
-  group: migrate-production
-  cancel-in-progress: false
-
 permissions:
   contents: read
 
+defaults:
+  run:
+    shell: bash
+
 jobs:
   apercu:
-    name: Aperçu (sans suppression)
+    name: Aperçu (lecture seule)
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 10
+    outputs:
+      compteurs: ${{ steps.compter.outputs.compteurs }}
     steps:
-      - name: Vérifier la confirmation et le secret
+      - name: Vérifier la confirmation, la branche et la tentative
         env:
           CONFIRMATION: ${{ inputs.confirmation }}
-          DATABASE_URL: ${{ secrets.PRODUCTION_DIRECT_DATABASE_URL }}
         run: |
-          if [ "$CONFIRMATION" != 'SUPPRIMER R10 R7' ]; then
-            echo "::error::Tapez exactement SUPPRIMER R10 R7. Rien n’a été fait."
+          if [[ "$CONFIRMATION" != 'SUPPRIMER R10 R7' || "$GITHUB_REF" != refs/heads/main ]]; then
+            echo '::error::Lancez le workflow sur main et tapez exactement SUPPRIMER R10 R7.'
             exit 1
           fi
-          if [ -z "$DATABASE_URL" ]; then
-            echo '::error::Secret PRODUCTION_DIRECT_DATABASE_URL absent.'
+          if [[ "$GITHUB_RUN_ATTEMPT" != 1 ]]; then
+            echo '::error::Créez une nouvelle exécution manuelle pour obtenir une nouvelle approbation.'
             exit 1
           fi
-          case "$DATABASE_URL" in *-pooler*) echo '::error::Utilisez une URL directe (sans -pooler).'; exit 1;; esac
 
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
 
-      - name: Afficher les compteurs et annuler la transaction
+      - name: Vérifier que l’environnement exige l’approbation du propriétaire
+        env:
+          REPO_OWNER_ID: ${{ github.repository_owner_id }}
+        run: |
+          curl --fail --silent --show-error --max-time 20 \
+            "https://api.github.com/repos/$GITHUB_REPOSITORY/environments/production-purge" |
+            node scripts/verifier-approbation-purge.mjs regles >/dev/null
+
+      - name: Compter les données ciblées en lecture seule
+        id: compter
         env:
           DATABASE_URL: ${{ secrets.PRODUCTION_DIRECT_DATABASE_URL }}
         run: |
-          docker run --rm --network host -v "$PWD/scripts:/scripts:ro" postgres:17 \
-            psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f /scripts/purge-expediteurs-r10-r7.sql
+          compteurs=$(bash scripts/compter-purge-expediteurs.sh)
+          jq 'del(.identite)' <<< "$compteurs"
+          printf 'compteurs=%s\n' "$compteurs" >> "$GITHUB_OUTPUT"
 
-  purge:
-    name: Purge (après approbation)
+  approbation:
+    name: Approbation de la purge
     needs: apercu
     environment: production-purge
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 5
     steps:
-      - name: Revérifier la confirmation, les secrets et la confidentialité
-        env:
-          CONFIRMATION: ${{ inputs.confirmation }}
-          DATABASE_URL: ${{ secrets.PRODUCTION_DIRECT_DATABASE_URL }}
-          PRODUCTION_PURGE_READY: ${{ secrets.PRODUCTION_PURGE_READY }}
-          REPOSITORY_PRIVATE: ${{ github.event.repository.private }}
+      - name: Confirmer l’exécution initiale
         run: |
-          if [ "$CONFIRMATION" != 'SUPPRIMER R10 R7' ]; then
-            echo "::error::Tapez exactement SUPPRIMER R10 R7. Rien n’a été fait."
-            exit 1
-          fi
-          if [ -z "$DATABASE_URL" ]; then
-            echo '::error::Secret PRODUCTION_DIRECT_DATABASE_URL absent.'
-            exit 1
-          fi
-          case "$DATABASE_URL" in *-pooler*) echo '::error::Utilisez une URL directe (sans -pooler).'; exit 1;; esac
-          if [ -z "$PRODUCTION_PURGE_READY" ]; then
-            echo '::error::Configurez les approbateurs et le secret de garde de production-purge avant toute purge.'
-            exit 1
-          fi
-          if [ "$REPOSITORY_PRIVATE" != 'true' ]; then
-            echo '::error::La sauvegarde complète ne peut être téléversée que depuis un dépôt privé.'
+          if [[ "$GITHUB_RUN_ATTEMPT" != 1 ]]; then
+            echo '::error::Créez une nouvelle exécution manuelle ; ne relancez pas un job existant.'
             exit 1
           fi
 
+  purge:
+    name: Sauvegarde chiffrée puis purge
+    needs: [apercu, approbation]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # Ne prendre le verrou commun aux migrations qu’après l’approbation.
+    concurrency:
+      group: migrate-production
+      queue: max
+    steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
 
-      - name: Sauvegarde complète avant suppression
+      - name: Vérifier l’approbation sur cette exécution
+        env:
+          CONFIRMATION: ${{ inputs.confirmation }}
+          REPO_OWNER_ID: ${{ github.repository_owner_id }}
+        run: |
+          if [[ "$CONFIRMATION" != 'SUPPRIMER R10 R7' || "$GITHUB_REF" != refs/heads/main || "$GITHUB_RUN_ATTEMPT" != 1 ]]; then
+            echo '::error::Créez une nouvelle exécution sur main avec la confirmation exacte.'
+            exit 1
+          fi
+          api="https://api.github.com/repos/$GITHUB_REPOSITORY"
+          ENVIRONMENT_ID=$(curl --fail --silent --show-error --max-time 20 "$api/environments/production-purge" |
+            node scripts/verifier-approbation-purge.mjs regles)
+          curl --fail --silent --show-error --max-time 20 "$api/actions/runs/$GITHUB_RUN_ID/approvals" |
+            ENVIRONMENT_ID="$ENVIRONMENT_ID" node scripts/verifier-approbation-purge.mjs approbation
+
+      - name: Préparer le chiffrement de la sauvegarde
+        env:
+          AGE_RECIPIENT: ${{ vars.PRODUCTION_PURGE_AGE_RECIPIENT }}
+        run: |
+          if [[ ! "$AGE_RECIPIENT" =~ ^age1[023456789acdefghjklmnpqrstuvwxyz]{58}$ ]]; then
+            echo '::error::Configurez la variable PRODUCTION_PURGE_AGE_RECIPIENT avec une clé publique age.'
+            exit 1
+          fi
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends age
+          if ! age -r "$AGE_RECIPIENT" </dev/null >/dev/null 2>&1; then
+            echo '::error::Clé publique age invalide.'
+            exit 1
+          fi
+
+      - name: Effectuer et chiffrer la sauvegarde complète
         env:
           DATABASE_URL: ${{ secrets.PRODUCTION_DIRECT_DATABASE_URL }}
+          AGE_RECIPIENT: ${{ vars.PRODUCTION_PURGE_AGE_RECIPIENT }}
+          COMPTEURS_APPROUVES: ${{ needs.apercu.outputs.compteurs }}
         run: |
+          compteurs=$(bash scripts/compter-purge-expediteurs.sh)
+          if [[ "$compteurs" != "$COMPTEURS_APPROUVES" ]]; then
+            echo '::error::Le périmètre a changé depuis l’aperçu. Lancez une nouvelle exécution.'
+            exit 1
+          fi
+          umask 077
           mkdir -p sauvegarde
-          docker run --rm --network host -v "$PWD/sauvegarde:/out" postgres:17 \
-            pg_dump --format=custom --no-owner --file=/out/runex-avant-purge.dump "$DATABASE_URL"
+          temporaire=$(mktemp sauvegarde/purge.XXXXXXXX)
+          trap 'rm -f -- "$temporaire"' EXIT
+          if ! docker run --rm --network host --env DATABASE_URL postgres:17 \
+            sh -ec 'exec pg_dump --format=custom --no-owner "$DATABASE_URL"' 2>/dev/null |
+            age -r "$AGE_RECIPIENT" > "$temporaire" 2>/dev/null; then
+            echo '::error::Échec de la sauvegarde ou de son chiffrement. Rien n’a été supprimé.'
+            exit 1
+          fi
+          test -s "$temporaire"
+          mv -- "$temporaire" sauvegarde/runex-avant-purge.dump.age
 
-      - name: Conserver la sauvegarde (30 jours)
+      - name: Conserver uniquement la sauvegarde chiffrée (30 jours)
         uses: actions/upload-artifact@v4
         with:
-          name: sauvegarde-avant-purge-${{ github.run_id }}-${{ github.run_attempt }}
-          path: sauvegarde/runex-avant-purge.dump
+          name: sauvegarde-chiffree-avant-purge-${{ github.run_id }}
+          path: sauvegarde/runex-avant-purge.dump.age
           retention-days: 30
           if-no-files-found: error
 
-      - name: Supprimer définitivement les données des deux expéditeurs
+      - name: Revérifier le périmètre et supprimer les deux expéditeurs
         env:
           DATABASE_URL: ${{ secrets.PRODUCTION_DIRECT_DATABASE_URL }}
+          COMPTEURS_APPROUVES: ${{ needs.apercu.outputs.compteurs }}
         run: |
-          docker run --rm --network host -v "$PWD/scripts:/scripts:ro" postgres:17 \
-            psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -v confirmer=1 -f /scripts/purge-expediteurs-r10-r7.sql
+          if ! docker run --rm --network host --env DATABASE_URL --env COMPTEURS_APPROUVES -v "$PWD/scripts:/scripts:ro" postgres:17 \
+            sh -ec 'exec psql -X "$DATABASE_URL" -v ON_ERROR_STOP=1 -v confirmer=1 -v compteurs_approuves="$COMPTEURS_APPROUVES" -f /scripts/appliquer-purge-expediteurs-r10-r7.sql' >/dev/null 2>&1; then
+            echo '::error::La purge n’a pas abouti : le périmètre a pu changer ou la transaction a échoué. Vérifiez l’état des cibles avant toute nouvelle tentative.'
+            exit 1
+          fi
+          echo 'Transaction de suppression terminée.'

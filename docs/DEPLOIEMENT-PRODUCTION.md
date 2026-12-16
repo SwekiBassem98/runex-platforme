@@ -330,6 +330,48 @@ pré-rempli : `direction@runex.tn`).
   pas administrateur, rien n'est supprimé.
 - Tout le monde est déconnecté ; la numérotation des colis repart de 1.
 
+### 6.3 Purge définitive des expéditeurs R10 et R7
+
+À configurer une fois avant toute exécution :
+
+1. Dans **Settings → Environments → production-purge**, ajouter le propriétaire du dépôt
+   aux **Required reviewers** et limiter les déploiements à la branche `main`, sans tags.
+   Désactiver le contournement des règles par les administrateurs. Si le propriétaire lance
+   et approuve la purge, ne pas activer **Prevent self-review**. Le workflow vérifie la
+   règle et l’approbation du propriétaire ; aucun secret de garde n’est nécessaire.
+2. Avec `age` 1.4 ou plus récent, générer une clé X25519 hors de GitHub avec
+   `umask 077; age-keygen -pq=false -o cle-purge.age` (sur une ancienne version sans
+   l’option `-pq`, utiliser `age-keygen -o cle-purge.age`).
+   Conserver `cle-purge.age` en lieu sûr, hors du dépôt, et ajouter **seulement la clé
+   publique** `age1…` dans **Settings → Secrets and variables → Actions → Variables**,
+   sous le nom `PRODUCTION_PURGE_AGE_RECIPIENT`. Tester l’accès à la clé privée avant la purge.
+3. Vérifier que le secret de dépôt `PRODUCTION_DIRECT_DATABASE_URL` existe déjà.
+
+Pour exécuter la purge : planifier une fenêtre de maintenance sans écriture sur les
+expéditeurs concernés, y compris les mises à jour de livraison, de caisse et de JAX.
+Depuis **Actions → Purge définitive expéditeurs R10 et R7 → Run workflow**, choisir `main`,
+taper `SUPPRIMER R10 R7`, puis lire les compteurs de l’aperçu en lecture seule. Approuver
+uniquement s’ils correspondent à l’historique attendu. Si les compteurs changent ou si
+une étape échoue, examiner l’état avant de créer une **nouvelle** exécution manuelle :
+ne pas relancer les jobs de la précédente. Les contrôles de compteurs ne remplacent pas
+la suspension des écritures : une modification peut laisser les compteurs inchangés.
+
+L’archive complète chiffrée est conservée 30 jours. Le téléversement réussi est obligatoire
+avant la suppression. Après le succès, vérifier dans l’application que R10 et R7 et leur
+historique ne sont plus visibles et contrôler les agrégats des tournées et de la caisse
+concernées. Le journal d’audit immuable et les destinataires partagés restent en place.
+
+Pour un exercice de restauration, télécharger l’artefact dans un répertoire privé et
+utiliser une base **jetable**, jamais la production :
+
+```bash
+umask 077
+age -d -i cle-purge.age -o test-restauration.dump runex-avant-purge.dump.age
+pg_restore --no-owner --exit-on-error -d '<base jetable vide>' test-restauration.dump
+```
+
+Ne pas publier la clé ni le dump déchiffré. Supprimer la copie de test après vérification.
+
 ## 7. Liste de contrôle finale
 
 - [ ] `/api/v1/health` : ok, base `up`
