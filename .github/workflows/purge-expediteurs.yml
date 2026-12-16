@@ -22,6 +22,9 @@ defaults:
 jobs:
   apercu:
     name: Aperçu (lecture seule)
+    permissions:
+      contents: read
+      actions: read
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
@@ -46,11 +49,14 @@ jobs:
 
       - name: Vérifier que l’environnement exige l’approbation du propriétaire
         env:
+          GH_TOKEN: ${{ github.token }}
           REPO_OWNER_ID: ${{ github.repository_owner_id }}
         run: |
-          curl --fail --silent --show-error --max-time 20 \
-            "https://api.github.com/repos/$GITHUB_REPOSITORY/environments/production-purge" |
-            node scripts/verifier-approbation-purge.mjs regles >/dev/null
+          if ! environnement=$(gh api "repos/$GITHUB_REPOSITORY/environments/production-purge"); then
+            echo '::error::Impossible de lire les règles de production-purge dans GitHub.'
+            exit 1
+          fi
+          node scripts/verifier-approbation-purge.mjs regles <<< "$environnement" >/dev/null
 
       - name: Compter les données ciblées en lecture seule
         id: compter
@@ -78,6 +84,9 @@ jobs:
   purge:
     name: Sauvegarde chiffrée puis purge
     needs: [apercu, approbation]
+    permissions:
+      contents: read
+      actions: read
     runs-on: ubuntu-latest
     timeout-minutes: 20
     # Ne prendre le verrou commun aux migrations qu’après l’approbation.
@@ -92,17 +101,24 @@ jobs:
       - name: Vérifier l’approbation sur cette exécution
         env:
           CONFIRMATION: ${{ inputs.confirmation }}
+          GH_TOKEN: ${{ github.token }}
           REPO_OWNER_ID: ${{ github.repository_owner_id }}
         run: |
           if [[ "$CONFIRMATION" != 'SUPPRIMER R10 R7' || "$GITHUB_REF" != refs/heads/main || "$GITHUB_RUN_ATTEMPT" != 1 ]]; then
             echo '::error::Créez une nouvelle exécution sur main avec la confirmation exacte.'
             exit 1
           fi
-          api="https://api.github.com/repos/$GITHUB_REPOSITORY"
-          ENVIRONMENT_ID=$(curl --fail --silent --show-error --max-time 20 "$api/environments/production-purge" |
-            node scripts/verifier-approbation-purge.mjs regles)
-          curl --fail --silent --show-error --max-time 20 "$api/actions/runs/$GITHUB_RUN_ID/approvals" |
-            ENVIRONMENT_ID="$ENVIRONMENT_ID" node scripts/verifier-approbation-purge.mjs approbation
+          api="repos/$GITHUB_REPOSITORY"
+          if ! environnement=$(gh api "$api/environments/production-purge"); then
+            echo '::error::Impossible de lire les règles de production-purge dans GitHub.'
+            exit 1
+          fi
+          ENVIRONMENT_ID=$(node scripts/verifier-approbation-purge.mjs regles <<< "$environnement")
+          if ! historique=$(gh api "$api/actions/runs/$GITHUB_RUN_ID/approvals"); then
+            echo '::error::Impossible de lire l’historique des approbations dans GitHub.'
+            exit 1
+          fi
+          ENVIRONMENT_ID="$ENVIRONMENT_ID" node scripts/verifier-approbation-purge.mjs approbation <<< "$historique"
 
       - name: Préparer le chiffrement de la sauvegarde
         env:
